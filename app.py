@@ -7,23 +7,65 @@ plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'KaiTi', 'FangSo
 plt.rcParams['axes.unicode_minus'] = False
 
 
+def init_session():
+    if 'search_results' not in st.session_state:
+        st.session_state.search_results = []
+    if 'selected_uuid' not in st.session_state:
+        st.session_state.selected_uuid = None
+    if 'show_detail' not in st.session_state:
+        st.session_state.show_detail = False
+    if 'search_keyword' not in st.session_state:
+        st.session_state.search_keyword = ""
+    if 'search_author' not in st.session_state:
+        st.session_state.search_author = ""
+    if 'search_dynasty' not in st.session_state:
+        st.session_state.search_dynasty = ""
+    if 'search_collection' not in st.session_state:
+        st.session_state.search_collection = ""
+    if 'game_input' not in st.session_state:
+        st.session_state.game_input = ""
+
+
+def go_to_detail(uuid):
+    st.session_state.selected_uuid = uuid
+    st.session_state.show_detail = True
+
+
+def go_to_search():
+    st.session_state.selected_uuid = None
+    st.session_state.show_detail = False
+
+
 def show_search_page():
     st.header("诗词搜索")
     
     col1, col2 = st.columns(2)
     
     with col1:
-        keyword = st.text_input("关键词（搜索标题或内容）", value="")
-        author = st.text_input("作者", value="")
+        keyword = st.text_input("关键词（搜索标题或内容）", value=st.session_state.search_keyword)
+        author = st.text_input("作者", value=st.session_state.search_author)
     
     with col2:
         dynasties = [''] + poetry_manager.get_all_dynasties()
-        dynasty = st.selectbox("朝代", dynasties)
+        dynasty_index = 0
+        if st.session_state.search_dynasty in dynasties:
+            dynasty_index = dynasties.index(st.session_state.search_dynasty)
+        dynasty = st.selectbox("朝代", dynasties, index=dynasty_index)
         
         collections = [''] + poetry_manager.get_all_collections()
-        collection = st.selectbox("出处", collections)
+        collection_index = 0
+        if st.session_state.search_collection in collections:
+            collection_index = collections.index(st.session_state.search_collection)
+        collection = st.selectbox("出处", collections, index=collection_index)
     
-    if st.button("搜索"):
+    search_button = st.button("搜索")
+    
+    if search_button:
+        st.session_state.search_keyword = keyword
+        st.session_state.search_author = author
+        st.session_state.search_dynasty = dynasty
+        st.session_state.search_collection = collection
+        
         results = poetry_manager.search_poems(
             keyword=keyword,
             author=author,
@@ -31,52 +73,63 @@ def show_search_page():
             collection=collection,
             limit=100
         )
+        st.session_state.search_results = results
+    
+    if st.session_state.search_results:
+        results = st.session_state.search_results
+        st.success("找到 " + str(len(results)) + " 首诗词")
         
-        if results:
-            st.success("找到 " + str(len(results)) + " 首诗词")
+        for poem in results:
+            title = poem.get('title', '无题')
+            author_name = poem.get('author', '未知')
+            dynasty_name = poem.get('dynasty', '未知')
+            uuid = poem.get('uuid', '')
+            expander_title = title + " - " + author_name + " (" + dynasty_name + ")"
             
-            for poem in results:
-                title = poem.get('title', '无题')
-                author_name = poem.get('author', '未知')
-                dynasty_name = poem.get('dynasty', '未知')
-                expander_title = title + " - " + author_name + " (" + dynasty_name + ")"
+            with st.expander(expander_title):
+                col_a, col_b, col_c = st.columns([1, 1, 2])
+                with col_a:
+                    st.markdown("**作者:** " + author_name)
+                with col_b:
+                    st.markdown("**朝代:** " + dynasty_name)
+                with col_c:
+                    collection_info = poem.get('collection_info', {})
+                    if isinstance(collection_info, dict):
+                        st.markdown("**出处:** " + collection_info.get('collection', '未知'))
                 
-                with st.expander(expander_title):
-                    col1, col2, col3 = st.columns([1, 1, 2])
-                    with col1:
-                        st.markdown("**作者:** " + author_name)
-                    with col2:
-                        st.markdown("**朝代:** " + dynasty_name)
-                    with col3:
-                        collection_info = poem.get('collection_info', {})
-                        if isinstance(collection_info, dict):
-                            st.markdown("**出处:** " + collection_info.get('collection', '未知'))
-                    
-                    content = poem.get('content', '')
-                    lines = content.split('\n')[:5]
-                    preview = '\n'.join(lines)
-                    if len(content) > len(preview):
-                        preview += '\n...'
-                    
-                    st.markdown("**正文片段:**")
-                    st.code(preview)
-                    
-                    if st.button("查看详情", key="detail_" + poem.get('uuid', '')):
-                        st.session_state.selected_poem = poem
-                        st.session_state.page = "详情"
-        else:
+                content = poem.get('content', '')
+                lines = content.split('\n')[:5]
+                preview = '\n'.join(lines)
+                if len(content) > len(preview):
+                    preview += '\n...'
+                
+                st.markdown("**正文片段:**")
+                st.code(preview)
+                
+                detail_key = "detail_" + uuid
+                if st.button("查看详情", key=detail_key):
+                    go_to_detail(uuid)
+    else:
+        if search_button:
             st.warning("未找到匹配的诗词，请尝试其他搜索条件。")
 
 
 def show_detail_page():
-    if 'selected_poem' not in st.session_state or st.session_state.selected_poem is None:
+    if not st.session_state.selected_uuid:
         st.warning("请先搜索并选择一首诗词")
+        if st.button("返回搜索"):
+            go_to_search()
         return
     
-    poem = st.session_state.selected_poem
+    poem = poetry_manager.get_poem_by_uuid(st.session_state.selected_uuid)
+    if not poem:
+        st.warning("无法找到该诗词")
+        if st.button("返回搜索"):
+            go_to_search()
+        return
     
     if st.button("返回搜索"):
-        st.session_state.page = "搜索"
+        go_to_search()
     
     st.header(poem.get('title', '无题'))
     
@@ -127,6 +180,7 @@ def show_detail_page():
     if author_poems:
         st.subheader("同作者其他作品 (" + poem.get('author', '未知') + ")")
         for p in author_poems:
+            p_uuid = p.get('uuid', '')
             with st.expander(p.get('title', '无题')):
                 st.markdown("**朝代:** " + p.get('dynasty', '未知'))
                 content_p = p.get('content', '')
@@ -135,20 +189,22 @@ def show_detail_page():
                 if len(content_p) > len(preview_p):
                     preview_p += '\n...'
                 st.code(preview_p)
-                if st.button("查看详情", key="author_" + p.get('uuid', '')):
-                    st.session_state.selected_poem = p
+                auth_detail_key = "auth_detail_" + p_uuid
+                if st.button("查看详情", key=auth_detail_key):
+                    go_to_detail(p_uuid)
     
     similar_poems = poetry_manager.get_similar_poems(poem, limit=5)
     
     if similar_poems:
         st.subheader("相似诗词推荐")
         for p in similar_poems:
+            p_uuid = p.get('uuid', '')
             exp_title = p.get('title', '无题') + " - " + p.get('author', '未知')
             with st.expander(exp_title):
-                col1, col2 = st.columns(2)
-                with col1:
+                col_a, col_b = st.columns(2)
+                with col_a:
                     st.markdown("**作者:** " + p.get('author', '未知'))
-                with col2:
+                with col_b:
                     st.markdown("**朝代:** " + p.get('dynasty', '未知'))
                 content_p = p.get('content', '')
                 lines_p = content_p.split('\n')[:3]
@@ -156,8 +212,9 @@ def show_detail_page():
                 if len(content_p) > len(preview_p):
                     preview_p += '\n...'
                 st.code(preview_p)
-                if st.button("查看详情", key="similar_" + p.get('uuid', '')):
-                    st.session_state.selected_poem = p
+                sim_detail_key = "sim_detail_" + p_uuid
+                if st.button("查看详情", key=sim_detail_key):
+                    go_to_detail(p_uuid)
 
 
 def show_poem_game_page():
@@ -170,22 +227,30 @@ def show_poem_game_page():
         **玩法说明：**
         - 输入一句诗词，系统会自动查找下一句
         - 支持从任意诗句开始
+        - 示例：输入"床前明月光"，系统会返回"疑是地上霜"
         """)
         
-        user_input = st.text_input("输入一句诗词", value="")
+        user_input = st.text_input("输入一句诗词", value=st.session_state.game_input)
         
-        if st.button("接下一句"):
+        col1, col2 = st.columns([1, 4])
+        with col1:
+            submit_button = st.button("接下一句")
+        
+        with col2:
+            st.markdown("**提示：** 试试输入「床前明月光」、「窈窕淑女」、「关关雎鸠」等")
+        
+        if submit_button:
             if user_input:
                 result = poetry_manager.get_next_line(user_input)
                 if result:
-                    next_line, poem = result
+                    next_line, poem, line_idx = result
                     st.success("找到了！")
                     
-                    col1, col2 = st.columns(2)
-                    with col1:
+                    col_a, col_b = st.columns(2)
+                    with col_a:
                         st.markdown("**上一句:**")
                         st.info(user_input)
-                    with col2:
+                    with col_b:
                         st.markdown("**下一句:**")
                         st.success(next_line)
                     
@@ -195,7 +260,17 @@ def show_poem_game_page():
                         st.markdown("**朝代:** " + poem.get('dynasty', '未知'))
                         st.code(poem.get('content', ''))
                 else:
-                    st.warning("未能找到对应的下一句，请尝试其他诗句。")
+                    found_poems = poetry_manager.find_poem_with_line(user_input)
+                    if found_poems:
+                        st.warning("找到包含这句诗的作品，但它是最后一句，没有下一句。")
+                        for fp in found_poems:
+                            poem = fp.get('poem', {})
+                            with st.expander(poem.get('title', '无题')):
+                                st.markdown("**作者:** " + poem.get('author', '未知'))
+                                st.markdown("**朝代:** " + poem.get('dynasty', '未知'))
+                                st.code(poem.get('content', ''))
+                    else:
+                        st.warning("未能找到对应的诗词，请尝试其他诗句。")
             else:
                 st.error("请输入一句诗词")
     
@@ -206,7 +281,7 @@ def show_poem_game_page():
         - 支持诗词接龙游戏
         """)
         
-        user_input = st.text_input("输入一句诗词", value="")
+        user_input = st.text_input("输入一句诗词", value=st.session_state.game_input)
         
         if st.button("开始接龙"):
             if user_input:
@@ -230,12 +305,12 @@ def show_poem_game_page():
                             full_line = result.get('full_line', line)
                             
                             with st.expander(str(i+1) + ". " + full_line):
-                                col1, col2, col3 = st.columns(3)
-                                with col1:
+                                col_a, col_b, col_c = st.columns(3)
+                                with col_a:
                                     st.markdown("**标题:** " + poem.get('title', '无题'))
-                                with col2:
+                                with col_b:
                                     st.markdown("**作者:** " + poem.get('author', '未知'))
-                                with col3:
+                                with col_c:
                                     st.markdown("**朝代:** " + poem.get('dynasty', '未知'))
                                 
                                 content = poem.get('content', '')
@@ -256,16 +331,16 @@ def show_poem_game_page():
     example_poems = [
         "关关雎鸠",
         "窈窕淑女",
-        "桃之夭夭",
-        "蒹葭苍苍",
         "床前明月光",
+        "床前看月光",
+        "疑是地上霜",
         "春眠不觉晓"
     ]
     
     cols = st.columns(3)
     for i, poem in enumerate(example_poems):
         if cols[i % 3].button(poem, key="example_" + str(i)):
-            st.session_state.example_input = poem
+            st.session_state.game_input = poem
 
 
 def show_analysis_page():
@@ -381,21 +456,29 @@ def main():
         initial_sidebar_state="expanded"
     )
     
+    init_session()
+    
     st.title("诗歌总集")
     st.markdown("---")
     
-    if 'page' not in st.session_state:
-        st.session_state.page = "搜索"
-    if 'selected_poem' not in st.session_state:
-        st.session_state.selected_poem = None
-    
     with st.sidebar:
         st.header("导航")
-        page = st.radio(
-            "选择功能",
-            ["搜索", "详情", "诗词接龙", "数据分析"]
-        )
-        st.session_state.page = page
+        
+        page_options = ["搜索", "详情", "诗词接龙", "数据分析"]
+        
+        if st.session_state.show_detail:
+            default_index = 1
+        else:
+            default_index = 0
+        
+        page = st.radio("选择功能", page_options, index=default_index)
+        
+        if page == "详情" and not st.session_state.show_detail:
+            st.session_state.show_detail = True
+        elif page != "详情" and st.session_state.show_detail:
+            st.session_state.show_detail = False
+            if page == "搜索":
+                st.session_state.selected_uuid = None
         
         st.markdown("---")
         st.markdown("""
@@ -405,14 +488,17 @@ def main():
         - 作者数: """ + str(len(poetry_manager.poems_by_author)) + """
         """)
     
-    if st.session_state.page == "搜索":
-        show_search_page()
-    elif st.session_state.page == "详情":
+    if st.session_state.show_detail:
         show_detail_page()
-    elif st.session_state.page == "诗词接龙":
-        show_poem_game_page()
-    elif st.session_state.page == "数据分析":
-        show_analysis_page()
+    else:
+        if page == "搜索":
+            show_search_page()
+        elif page == "诗词接龙":
+            show_poem_game_page()
+        elif page == "数据分析":
+            show_analysis_page()
+        elif page == "详情":
+            show_detail_page()
 
 
 if __name__ == "__main__":
